@@ -21,22 +21,34 @@ Read campaigns, targeting and reports through the Bing Ads API, and prepare chan
 
 The film shows hosted getmcpads with sample data. Its MCP Apps, from creative galleries and alerts to Google Sheets exports and bulk launches, belong to the hosted product. This repository provides the standalone native API tools.
 
-**20 read tools** · **23 write tools**, disabled by default.
+**23 read tools** · **29 write tools**, disabled by default.
 
 Run locally with your own Microsoft Advertising credentials and a client that supports stdio MCP, such as Claude Desktop, Claude Code or Cursor. Your requests go directly to the Bing Ads API. For managed connections, including supported ChatGPT setups, use the hosted option.
 
 ## What's new
 
 <!-- release-history:start -->
-**[v1.0.2: Maintainer metadata update](https://github.com/get-mcp-ads/bing-ads-mcp-server/releases/tag/v1.0.2) · November 8, 2026**
+**[v1.1.0: Deletions, negative keywords, ad extensions and location search](https://github.com/get-mcp-ads/bing-ads-mcp-server/releases/tag/v1.1.0) · December 10, 2026**
 
-- List the getmcpads team as maintainer in `package.json`, the README and `SOURCE_SYNC.md`.
-- No change to tools, parameters, descriptions or runtime behaviour.
+- Add `bing_search_locations`: find Microsoft location IDs for countries by ISO code, and for regions, cities and postal codes by English name within a country, from Microsoft's current geographic targeting file.
+- Add `bing_get_negative_keywords` and `bing_add_negative_keywords` for an owned campaign or ad group, Exact or Phrase match.
+- Add `bing_get_ad_extensions`, `bing_create_ad_extension` and `bing_associate_ad_extension`: ad extensions (assets) are created in the account library without a status and attached only to an owned campaign or ad group.
+- Add `bing_delete_campaign` and `bing_delete_ad_group`. The preview states that Microsoft cannot restore the entity; the confirmed call reads ownership first and reads the entity back afterwards.
+- Add `bing_apply_customer_list_user_data` to add or remove people on an account-owned customer list. Emails are normalized and hashed with SHA-256 by the server; previews and results carry counts only.
+- `bing_create_conversion_goal` takes `includeInBidding` (default false). True creates the goal Active and counted by automated bidding, which Maximize conversions campaigns need.
+- Targeting write tools accept a set of up to 10 criteria sent in one request. Microsoft refuses a lone device criterion, so Computers, Smartphones and Tablets travel together.
+- A write that Microsoft refuses entirely, with an HTTP 4xx or with PartialErrors and no returned ID, now reports `outcome: "rejected"` and `applied: false`. A write applied for only some items reports `applied: "partial"` with the answer kept, and a write with every ID returned reports its errors as `warnings`.
+- Provider errors now name the field path next to the numeric code and symbol. Free-form provider messages are still never returned.
+- Campaign reads request lifetime budget and bid strategy fields, so lifetime-budget campaigns are listed and Target impression share and Maximize conversion value strategies no longer read back null. Asset group reads return search themes and URL fields.
+- `bing_get_audiences` reads custom, in-market and product audiences under Microsoft's audience type names, and adds impression-based remarketing lists and custom segments. `bing_get_targeting` adds combined lists, customer lists, similar and impression-based remarketing lists, and genre criteria.
+- Campaign type `App` is accepted. Image sub types written `ImageMedia4x1` or `ImageMedia1x2` are sent with the upper-case X that Microsoft accepts.
+- `bing_import_video` says when Microsoft returned an existing video for the same source URL instead of importing a new one.
 
 **Earlier releases**
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| 1.0.2 | November 8, 2026 | Maintainer metadata update |
 | 1.0.1 | October 26, 2026 | Zod 4 security update |
 | 1.0.0 | October 23, 2026 | First standalone release |
 
@@ -129,10 +141,10 @@ The differences below come from those pages, as of October 23, 2026.
 |---|---|---|
 | Where it runs | Remote endpoint at `https://partner.api.bingads.microsoft.com/ext/mcp/vnext` | Locally, over stdio |
 | Authentication | Microsoft Entra ID OAuth in the client, with your own app registration for ChatGPT, Claude and Copilot Studio | Your developer token and refresh token in environment variables |
-| Documented tools | 9 tools, which Microsoft states never modify account data | 20 read tools and 23 opt-in write tools |
-| Entity reads | Accounts, campaigns, ad groups, ads, keywords, asset groups, assets and audience associations, with filtering, sorting, pagination and optional performance metrics | Accounts, campaigns, ad groups, ads, keywords, targeting criteria, audiences, UET tags, conversion goals, media, videos and asset groups, as native REST objects |
+| Documented tools | 9 tools, which Microsoft states never modify account data | 23 read tools and 29 opt-in write tools |
+| Entity reads | Accounts, campaigns, ad groups, ads, keywords, asset groups, assets and audience associations, with filtering, sorting, pagination and optional performance metrics | Accounts, campaigns, ad groups, ads, keywords, negative keywords, ad extensions, targeting criteria, audiences, UET tags, conversion goals, media, videos and asset groups, as native REST objects, plus location lookup by name |
 | Reporting | Performance metrics on entity tools, asset performance and account change history | The asynchronous Reporting API with 8 report types and their native columns |
-| Writes | None | Create and update with preview and confirmation, created Paused |
+| Writes | None | Create, update and delete with preview and confirmation, created Paused |
 
 ## Hosted option
 
@@ -156,7 +168,7 @@ All tests run offline with synthetic responses. No live account is changed.
 Every tool is listed below. See [server-card.json](server-card.json) for complete parameter and output schemas. The `bing-ads://guide` resource returns the same coverage, safety and limitation notes as `bing_get_setup_guide`.
 
 <details>
-<summary><b>20 read tools</b></summary>
+<summary><b>23 read tools</b></summary>
 
 | Tool | Purpose |
 | --- | --- |
@@ -173,7 +185,10 @@ Every tool is listed below. See [server-card.json](server-card.json) for complet
 | `bing_get_media` | Read metadata of uploaded media by ID, including image representations. |
 | `bing_get_videos` | Read account video assets and their processing status. |
 | `bing_get_asset_groups` | Read Performance Max asset groups with their creative configuration and status. |
+| `bing_get_negative_keywords` | Read the negative keywords of an owned campaign or ad group. |
+| `bing_get_ad_extensions` | Read the ad extensions (assets) attached to an owned campaign or ad group. |
 | `bing_get_geo_file` | Get Microsoft's current geographic targeting file link. |
+| `bing_search_locations` | Find Microsoft location IDs for countries, regions, cities and postal codes by name. |
 | `bing_list_ad_creatives` | List image assets linked to account-owned ads and Performance Max asset groups, in a bounded scan. |
 | `bing_get_reporting_schema` | Read the pinned report types and the native columns each one supports. |
 | `bing_get_write_schema` | Read the pinned native fields of an entity before a create or update. |
@@ -184,7 +199,7 @@ Every tool is listed below. See [server-card.json](server-card.json) for complet
 </details>
 
 <details>
-<summary><b>23 write tools</b></summary>
+<summary><b>29 write tools</b></summary>
 
 Disabled by default. Calls preview unless explicitly confirmed. Check the configuration and exact schema before use.
 
@@ -208,11 +223,17 @@ Disabled by default. Calls preview unless explicitly confirmed. Check the config
 | `bing_upload_image` | Upload image bytes to the account's media library. |
 | `bing_create_asset_group` | Create a Performance Max asset group, Paused. |
 | `bing_create_uet_tag` | Create a UET tag configuration. |
-| `bing_create_conversion_goal` | Create a conversion goal, Paused and excluded from bidding. |
-| `bing_add_campaign_targeting` | Add one campaign targeting criterion. |
-| `bing_update_campaign_targeting` | Update one campaign targeting criterion. |
-| `bing_add_ad_group_targeting` | Add one ad group targeting criterion. |
-| `bing_update_ad_group_targeting` | Update one ad group targeting criterion. |
+| `bing_create_conversion_goal` | Create a conversion goal, Paused and excluded from bidding unless you include it. |
+| `bing_add_campaign_targeting` | Add one campaign targeting criterion, or a set sent together. |
+| `bing_update_campaign_targeting` | Update one campaign targeting criterion, or a set sent together. |
+| `bing_add_ad_group_targeting` | Add one ad group targeting criterion, or a set sent together. |
+| `bing_update_ad_group_targeting` | Update one ad group targeting criterion, or a set sent together. |
+| `bing_delete_campaign` | Delete a campaign. Microsoft cannot restore it. |
+| `bing_delete_ad_group` | Delete an ad group. Microsoft cannot restore it. |
+| `bing_apply_customer_list_user_data` | Add or remove people on a customer list, with emails hashed by the server. |
+| `bing_add_negative_keywords` | Add negative keywords to an owned campaign or ad group. |
+| `bing_create_ad_extension` | Create an ad extension (asset) in the account library. |
+| `bing_associate_ad_extension` | Attach an ad extension to an owned campaign or ad group. |
 
 </details>
 

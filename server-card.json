@@ -1,8 +1,8 @@
 {
   "serverInfo": {
     "name": "@getmcpads/bing-ads-mcp-server",
-    "title": "Microsoft Advertising (Bing Ads) MCP server: 20 read tools, 23 opt-in preview-first writes.",
-    "version": "1.0.2",
+    "title": "Microsoft Advertising (Bing Ads) MCP server: 23 read tools, 29 opt-in preview-first writes.",
+    "version": "1.1.0",
     "websiteUrl": "https://www.getmcpads.com/tools/bing-ads",
     "icons": [
       {
@@ -150,7 +150,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Campaign type to read. Call once per type for a full inventory."
           }
@@ -230,7 +231,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
           }
@@ -311,7 +313,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
           },
@@ -416,7 +419,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
           },
@@ -502,7 +506,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
           },
@@ -524,8 +529,13 @@
               "CustomAudience",
               "InMarketAudience",
               "ProductAudience",
+              "CombinedList",
+              "CustomerList",
+              "SimilarRemarketingList",
+              "ImpressionBasedRemarketingList",
               "Webpage",
-              "ProductPartition"
+              "ProductPartition",
+              "Genre"
             ],
             "description": "Criterion type to read. Call once per type."
           }
@@ -604,7 +614,9 @@
               "InMarketAudience",
               "ProductAudience",
               "CombinedList",
-              "CustomerList"
+              "CustomerList",
+              "ImpressionBasedRemarketingList",
+              "CustomSegment"
             ],
             "description": "Audience type to read."
           },
@@ -1066,15 +1078,344 @@
       }
     },
     {
-      "name": "bing_get_geo_file",
-      "title": "bing get geo file",
-      "description": "Get Microsoft's current geographic targeting file link. Use its Location IDs; never reuse Google location IDs. The link is returned as data and not downloaded.",
+      "name": "bing_get_negative_keywords",
+      "title": "bing get negative keywords",
+      "description": "Read the negative keywords of an owned campaign, or of one of its ad groups.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "accountId": {
             "type": "string",
             "description": "Account ID listed in BING_ADS_ACCOUNT_IDS. Use the numeric ID, not the eight-character account number shown in the web app."
+          },
+          "campaignId": {
+            "type": "string",
+            "description": "Numeric campaign ID in the selected account."
+          },
+          "campaignType": {
+            "type": "string",
+            "enum": [
+              "Search",
+              "Shopping",
+              "Audience",
+              "PerformanceMax",
+              "Hotel",
+              "App"
+            ],
+            "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
+          },
+          "adGroupId": {
+            "description": "Optional ad group ID in the selected campaign. Omit it to target the campaign itself.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "campaignId",
+          "campaignType"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {}
+              },
+              {
+                "type": "array",
+                "items": {}
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Original tool result: parsed JSON when the text is JSON, otherwise the text or multiple MCP content blocks. Provider fields depend on the selected query."
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "bing_get_ad_extensions",
+      "title": "bing get ad extensions",
+      "description": "Read the ad extensions (assets) attached to an owned campaign or ad group, with their native content.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Account ID listed in BING_ADS_ACCOUNT_IDS. Use the numeric ID, not the eight-character account number shown in the web app."
+          },
+          "campaignId": {
+            "type": "string",
+            "description": "Numeric campaign ID in the selected account."
+          },
+          "campaignType": {
+            "type": "string",
+            "enum": [
+              "Search",
+              "Shopping",
+              "Audience",
+              "PerformanceMax",
+              "Hotel",
+              "App"
+            ],
+            "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
+          },
+          "adGroupId": {
+            "description": "Optional ad group ID in the selected campaign. Omit it to target the campaign itself.",
+            "type": "string"
+          },
+          "types": {
+            "description": "Extension types to read. Omit to read every type.",
+            "default": [
+              "SitelinkAdExtension",
+              "CalloutAdExtension",
+              "StructuredSnippetAdExtension",
+              "ImageAdExtension",
+              "CallAdExtension",
+              "PriceAdExtension",
+              "PromotionAdExtension",
+              "LogoAdExtension",
+              "ActionAdExtension",
+              "LocationAdExtension",
+              "FilterLinkAdExtension",
+              "FlyerAdExtension",
+              "VideoAdExtension",
+              "DisclaimerAdExtension",
+              "ReviewAdExtension",
+              "AppAdExtension"
+            ],
+            "minItems": 1,
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "SitelinkAdExtension",
+                "CalloutAdExtension",
+                "StructuredSnippetAdExtension",
+                "ImageAdExtension",
+                "CallAdExtension",
+                "PriceAdExtension",
+                "PromotionAdExtension",
+                "LogoAdExtension",
+                "ActionAdExtension",
+                "LocationAdExtension",
+                "FilterLinkAdExtension",
+                "FlyerAdExtension",
+                "VideoAdExtension",
+                "DisclaimerAdExtension",
+                "ReviewAdExtension",
+                "AppAdExtension"
+              ]
+            }
+          }
+        },
+        "required": [
+          "accountId",
+          "campaignId",
+          "campaignType"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {}
+              },
+              {
+                "type": "array",
+                "items": {}
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Original tool result: parsed JSON when the text is JSON, otherwise the text or multiple MCP content blocks. Provider fields depend on the selected query."
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "bing_get_geo_file",
+      "title": "bing get geo file",
+      "description": "Get Microsoft's current geographic targeting file link. Use its Location IDs; never reuse Google location IDs. The link is returned as data and not downloaded. To look up IDs by name, use bing_search_locations.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Account ID listed in BING_ADS_ACCOUNT_IDS. Use the numeric ID, not the eight-character account number shown in the web app."
+          }
+        },
+        "required": [
+          "accountId"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {}
+              },
+              {
+                "type": "array",
+                "items": {}
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Original tool result: parsed JSON when the text is JSON, otherwise the text or multiple MCP content blocks. Provider fields depend on the selected query."
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "bing_search_locations",
+      "title": "bing search locations",
+      "description": "Find Microsoft location IDs (LocationCriterion) in Microsoft's current geographic targeting file: countries by ISO code, and regions or states, cities and postal codes by their English name within one country. Returns the Active candidates with their display names; a name with several candidates is ambiguous. Write \"Springfield, Missouri\" to name a city with its region. Downloads and streams Microsoft's file once per call. Read-only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Account ID listed in BING_ADS_ACCOUNT_IDS. Use the numeric ID, not the eight-character account number shown in the web app."
+          },
+          "countries": {
+            "description": "Country codes to resolve to Microsoft country location IDs.",
+            "default": [],
+            "maxItems": 60,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$",
+              "description": "ISO 3166-1 alpha-2 country code, for example FR."
+            }
+          },
+          "places": {
+            "description": "Regions, cities and postal codes to resolve, each within its country.",
+            "default": [],
+            "maxItems": 6000,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "region",
+                    "city",
+                    "postal_code"
+                  ],
+                  "description": "Kind of place."
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "English name, or postal code. For a city, add its region after a comma to narrow it."
+                },
+                "countryCode": {
+                  "type": "string",
+                  "pattern": "^[A-Z]{2}$",
+                  "description": "ISO 3166-1 alpha-2 country code, for example FR."
+                }
+              },
+              "required": [
+                "kind",
+                "name",
+                "countryCode"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -1729,7 +2070,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of the campaign being updated, used to verify ownership."
           },
@@ -1824,7 +2166,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
           },
@@ -1919,7 +2262,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
           },
@@ -2019,7 +2363,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
           },
@@ -2119,7 +2464,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
           },
@@ -2224,7 +2570,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
           },
@@ -2324,7 +2671,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
           },
@@ -2590,7 +2938,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
           },
@@ -2611,6 +2960,185 @@
           "campaignId",
           "campaignType",
           "name"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {}
+              },
+              {
+                "type": "array",
+                "items": {}
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Original tool result: parsed JSON when the text is JSON, otherwise the text or multiple MCP content blocks. Provider fields depend on the selected query."
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "bing_delete_campaign",
+      "title": "bing delete campaign",
+      "description": "Delete one campaign of the selected account, with its ad groups, ads and keywords. Microsoft cannot restore it; setting Status to Paused with bing_update_campaign is the reversible choice. Ownership is read first and the campaign is read back after deletion. Preview by default.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Account ID listed in BING_ADS_ACCOUNT_IDS. Use the numeric ID, not the eight-character account number shown in the web app."
+          },
+          "campaignId": {
+            "type": "string",
+            "description": "Numeric campaign ID in the selected account."
+          },
+          "campaignType": {
+            "type": "string",
+            "enum": [
+              "Search",
+              "Shopping",
+              "Audience",
+              "PerformanceMax",
+              "Hotel",
+              "App"
+            ],
+            "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
+          },
+          "confirm": {
+            "description": "False returns a local preview and sends nothing. True applies this exact change, after the user approved it.",
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accountId",
+          "campaignId",
+          "campaignType"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {}
+              },
+              {
+                "type": "array",
+                "items": {}
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Original tool result: parsed JSON when the text is JSON, otherwise the text or multiple MCP content blocks. Provider fields depend on the selected query."
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "bing_delete_ad_group",
+      "title": "bing delete ad group",
+      "description": "Delete one ad group of the selected campaign, with its ads and keywords. Microsoft cannot restore it; setting Status to Paused with bing_update_ad_group is the reversible choice. Ownership is read first and the ad group is read back after deletion. Preview by default.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Account ID listed in BING_ADS_ACCOUNT_IDS. Use the numeric ID, not the eight-character account number shown in the web app."
+          },
+          "campaignId": {
+            "type": "string",
+            "description": "Numeric campaign ID in the selected account."
+          },
+          "campaignType": {
+            "type": "string",
+            "enum": [
+              "Search",
+              "Shopping",
+              "Audience",
+              "PerformanceMax",
+              "Hotel",
+              "App"
+            ],
+            "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
+          },
+          "adGroupId": {
+            "type": "string",
+            "description": "Numeric ad group ID in the selected campaign."
+          },
+          "confirm": {
+            "description": "False returns a local preview and sends nothing. True applies this exact change, after the user approved it.",
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accountId",
+          "campaignId",
+          "campaignType",
+          "adGroupId"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false
@@ -2683,7 +3211,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
           },
@@ -3239,7 +3768,7 @@
     {
       "name": "bing_create_conversion_goal",
       "title": "bing create conversion goal",
-      "description": "Create a conversion goal configuration. It is created Paused, scoped to the account and excluded from bidding. No event is sent. Preview by default.",
+      "description": "Create a conversion goal configuration, scoped to the account. It is created Paused and excluded from bidding unless includeInBidding is true. No event is sent. Preview by default.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3254,6 +3783,11 @@
             },
             "additionalProperties": {},
             "description": "Native Microsoft Advertising REST fields for this entity. Read bing_get_write_schema first. REST Type values can differ from SOAP class names. Microsoft checks eligibility only on a confirmed call."
+          },
+          "includeInBidding": {
+            "description": "True creates the goal Active and counted by automated bidding (such as Maximize conversions) across the account. False keeps it Paused and excluded from bidding.",
+            "default": false,
+            "type": "boolean"
           },
           "confirm": {
             "description": "False returns a local preview and sends nothing. True applies this exact change, after the user approved it.",
@@ -3317,7 +3851,7 @@
     {
       "name": "bing_add_campaign_targeting",
       "title": "bing add campaign targeting",
-      "description": "Add one native campaign targeting criterion. Read current targeting first. Use Targets for demographic, location and device criteria and Audience for audience associations. Criteria that are not sent are left unchanged. Preview by default.",
+      "description": "Add native campaign targeting criteria, one or a set sent together. Read current targeting first. Use Targets for demographic, location, device and genre criteria and Audience for audience associations. Criteria that are not sent are left unchanged. Preview by default.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3336,7 +3870,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
           },
@@ -3351,12 +3886,30 @@
             "description": "Write category: Targets for demographics, location and devices; Audience for audience associations. Reads use the specific criterion type."
           },
           "data": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string"
-            },
-            "additionalProperties": {},
-            "description": "Native Microsoft Advertising REST fields for this entity. Read bing_get_write_schema first. REST Type values can differ from SOAP class names. Microsoft checks eligibility only on a confirmed call."
+            "anyOf": [
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {},
+                "description": "Native Microsoft Advertising REST fields for this entity. Read bing_get_write_schema first. REST Type values can differ from SOAP class names. Microsoft checks eligibility only on a confirmed call."
+              },
+              {
+                "minItems": 1,
+                "maxItems": 10,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {},
+                  "description": "Native Microsoft Advertising REST fields for this entity. Read bing_get_write_schema first. REST Type values can differ from SOAP class names. Microsoft checks eligibility only on a confirmed call."
+                }
+              }
+            ],
+            "description": "One native criterion object, or a set of up to 10 that Microsoft requires in one request (device criteria: Computers, Smartphones and Tablets together). Read bing_get_write_schema first."
           },
           "confirm": {
             "description": "False returns a local preview and sends nothing. True applies this exact change, after the user approved it.",
@@ -3423,7 +3976,7 @@
     {
       "name": "bing_update_campaign_targeting",
       "title": "bing update campaign targeting",
-      "description": "Update one native campaign targeting criterion. Read current targeting first. Use Targets for demographic, location and device criteria and Audience for audience associations. Criteria that are not sent are left unchanged. Preview by default.",
+      "description": "Update native campaign targeting criteria, one or a set sent together. Read current targeting first. Use Targets for demographic, location, device and genre criteria and Audience for audience associations. Criteria that are not sent are left unchanged. Preview by default.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3442,7 +3995,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
           },
@@ -3457,12 +4011,30 @@
             "description": "Write category: Targets for demographics, location and devices; Audience for audience associations. Reads use the specific criterion type."
           },
           "data": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string"
-            },
-            "additionalProperties": {},
-            "description": "Native Microsoft Advertising REST fields for this entity. Read bing_get_write_schema first. REST Type values can differ from SOAP class names. Microsoft checks eligibility only on a confirmed call."
+            "anyOf": [
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {},
+                "description": "Native Microsoft Advertising REST fields for this entity. Read bing_get_write_schema first. REST Type values can differ from SOAP class names. Microsoft checks eligibility only on a confirmed call."
+              },
+              {
+                "minItems": 1,
+                "maxItems": 10,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {},
+                  "description": "Native Microsoft Advertising REST fields for this entity. Read bing_get_write_schema first. REST Type values can differ from SOAP class names. Microsoft checks eligibility only on a confirmed call."
+                }
+              }
+            ],
+            "description": "One native criterion object, or a set of up to 10 that Microsoft requires in one request (device criteria: Computers, Smartphones and Tablets together). Read bing_get_write_schema first."
           },
           "confirm": {
             "description": "False returns a local preview and sends nothing. True applies this exact change, after the user approved it.",
@@ -3529,7 +4101,7 @@
     {
       "name": "bing_add_ad_group_targeting",
       "title": "bing add ad group targeting",
-      "description": "Add one native ad group targeting criterion. Read current targeting first. Use Targets for demographic, location and device criteria and Audience for audience associations. Criteria that are not sent are left unchanged. Preview by default.",
+      "description": "Add native ad group targeting criteria, one or a set sent together. Read current targeting first. Use Targets for demographic, location, device and genre criteria and Audience for audience associations. Criteria that are not sent are left unchanged. Preview by default.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3548,7 +4120,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
           },
@@ -3567,12 +4140,30 @@
             "description": "Write category: Targets for demographics, location and devices; Audience for audience associations. Reads use the specific criterion type."
           },
           "data": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string"
-            },
-            "additionalProperties": {},
-            "description": "Native Microsoft Advertising REST fields for this entity. Read bing_get_write_schema first. REST Type values can differ from SOAP class names. Microsoft checks eligibility only on a confirmed call."
+            "anyOf": [
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {},
+                "description": "Native Microsoft Advertising REST fields for this entity. Read bing_get_write_schema first. REST Type values can differ from SOAP class names. Microsoft checks eligibility only on a confirmed call."
+              },
+              {
+                "minItems": 1,
+                "maxItems": 10,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {},
+                  "description": "Native Microsoft Advertising REST fields for this entity. Read bing_get_write_schema first. REST Type values can differ from SOAP class names. Microsoft checks eligibility only on a confirmed call."
+                }
+              }
+            ],
+            "description": "One native criterion object, or a set of up to 10 that Microsoft requires in one request (device criteria: Computers, Smartphones and Tablets together). Read bing_get_write_schema first."
           },
           "confirm": {
             "description": "False returns a local preview and sends nothing. True applies this exact change, after the user approved it.",
@@ -3640,7 +4231,7 @@
     {
       "name": "bing_update_ad_group_targeting",
       "title": "bing update ad group targeting",
-      "description": "Update one native ad group targeting criterion. Read current targeting first. Use Targets for demographic, location and device criteria and Audience for audience associations. Criteria that are not sent are left unchanged. Preview by default.",
+      "description": "Update native ad group targeting criteria, one or a set sent together. Read current targeting first. Use Targets for demographic, location, device and genre criteria and Audience for audience associations. Criteria that are not sent are left unchanged. Preview by default.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3659,7 +4250,8 @@
               "Shopping",
               "Audience",
               "PerformanceMax",
-              "Hotel"
+              "Hotel",
+              "App"
             ],
             "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
           },
@@ -3678,6 +4270,337 @@
             "description": "Write category: Targets for demographics, location and devices; Audience for audience associations. Reads use the specific criterion type."
           },
           "data": {
+            "anyOf": [
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {},
+                "description": "Native Microsoft Advertising REST fields for this entity. Read bing_get_write_schema first. REST Type values can differ from SOAP class names. Microsoft checks eligibility only on a confirmed call."
+              },
+              {
+                "minItems": 1,
+                "maxItems": 10,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {},
+                  "description": "Native Microsoft Advertising REST fields for this entity. Read bing_get_write_schema first. REST Type values can differ from SOAP class names. Microsoft checks eligibility only on a confirmed call."
+                }
+              }
+            ],
+            "description": "One native criterion object, or a set of up to 10 that Microsoft requires in one request (device criteria: Computers, Smartphones and Tablets together). Read bing_get_write_schema first."
+          },
+          "confirm": {
+            "description": "False returns a local preview and sends nothing. True applies this exact change, after the user approved it.",
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accountId",
+          "campaignId",
+          "campaignType",
+          "adGroupId",
+          "criterionType",
+          "data"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {}
+              },
+              {
+                "type": "array",
+                "items": {}
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Original tool result: parsed JSON when the text is JSON, otherwise the text or multiple MCP content blocks. Provider fields depend on the selected query."
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "bing_apply_customer_list_user_data",
+      "title": "bing apply customer list user data",
+      "description": "Add or remove people on an account-owned customer list (CustomerList audience). Emails are normalized and SHA-256 hashed by this server; the preview and the answer carry counts, never the addresses or hashes. Microsoft accepts emails only. Customer data needs Microsoft's Customer Match terms: accepted once in the Microsoft Advertising web app, or through acceptCustomerMatchTerms on behalf of an account owner who explicitly agreed. A list serves only once Microsoft matches at least 300 people. Preview by default.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Account ID listed in BING_ADS_ACCOUNT_IDS. Use the numeric ID, not the eight-character account number shown in the web app."
+          },
+          "audienceId": {
+            "type": "string",
+            "description": "ID of a CustomerList audience owned by the selected account."
+          },
+          "actionType": {
+            "description": "Add uploads people; Remove takes them off the list.",
+            "default": "Add",
+            "type": "string",
+            "enum": [
+              "Add",
+              "Remove"
+            ]
+          },
+          "members": {
+            "minItems": 1,
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "email": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 320,
+                  "description": "Email address of a person who gave consent. Hashed with SHA-256 by this server before upload."
+                }
+              },
+              "required": [
+                "email"
+              ],
+              "additionalProperties": false
+            },
+            "description": "People who agreed to it, one email each, up to 1,000 per call. Raw addresses are never sent to Microsoft or returned."
+          },
+          "acceptCustomerMatchTerms": {
+            "description": "True only when the account owner explicitly accepts Microsoft's Customer Match terms for this upload. Omit it when they were accepted in the web app; false makes Microsoft refuse the upload.",
+            "type": "boolean"
+          },
+          "confirm": {
+            "description": "False returns a local preview and sends nothing. True applies this exact change, after the user approved it.",
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accountId",
+          "audienceId",
+          "members"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {}
+              },
+              {
+                "type": "array",
+                "items": {}
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Original tool result: parsed JSON when the text is JSON, otherwise the text or multiple MCP content blocks. Provider fields depend on the selected query."
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "bing_add_negative_keywords",
+      "title": "bing add negative keywords",
+      "description": "Add negative keywords to an owned campaign or ad group. Exact or Phrase match only. Existing negative keywords are kept. Preview by default.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Account ID listed in BING_ADS_ACCOUNT_IDS. Use the numeric ID, not the eight-character account number shown in the web app."
+          },
+          "campaignId": {
+            "type": "string",
+            "description": "Numeric campaign ID in the selected account."
+          },
+          "campaignType": {
+            "type": "string",
+            "enum": [
+              "Search",
+              "Shopping",
+              "Audience",
+              "PerformanceMax",
+              "Hotel",
+              "App"
+            ],
+            "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
+          },
+          "adGroupId": {
+            "description": "Optional ad group ID in the selected campaign. Omit it to target the campaign itself.",
+            "type": "string"
+          },
+          "keywords": {
+            "minItems": 1,
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "Negative keyword text."
+                },
+                "matchType": {
+                  "type": "string",
+                  "enum": [
+                    "Exact",
+                    "Phrase"
+                  ],
+                  "description": "Match type."
+                }
+              },
+              "required": [
+                "text",
+                "matchType"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Negative keywords and their match types, up to 100."
+          },
+          "confirm": {
+            "description": "False returns a local preview and sends nothing. True applies this exact change, after the user approved it.",
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accountId",
+          "campaignId",
+          "campaignType",
+          "keywords"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {}
+              },
+              {
+                "type": "array",
+                "items": {}
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Original tool result: parsed JSON when the text is JSON, otherwise the text or multiple MCP content blocks. Provider fields depend on the selected query."
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "bing_create_ad_extension",
+      "title": "bing create ad extension",
+      "description": "Create one ad extension (asset) in the account library: sitelink, callout, structured snippet, image, call, price, promotion, logo and other native types. It serves only once attached with bing_associate_ad_extension, under that campaign's or ad group's own status. Preview by default.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Account ID listed in BING_ADS_ACCOUNT_IDS. Use the numeric ID, not the eight-character account number shown in the web app."
+          },
+          "data": {
             "type": "object",
             "propertyNames": {
               "type": "string"
@@ -3693,11 +4616,103 @@
         },
         "required": [
           "accountId",
+          "data"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {}
+              },
+              {
+                "type": "array",
+                "items": {}
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Original tool result: parsed JSON when the text is JSON, otherwise the text or multiple MCP content blocks. Provider fields depend on the selected query."
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "bing_associate_ad_extension",
+      "title": "bing associate ad extension",
+      "description": "Attach an account ad extension to an owned campaign or ad group. Account-level association is not exposed. Preview by default.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Account ID listed in BING_ADS_ACCOUNT_IDS. Use the numeric ID, not the eight-character account number shown in the web app."
+          },
+          "campaignId": {
+            "type": "string",
+            "description": "Numeric campaign ID in the selected account."
+          },
+          "campaignType": {
+            "type": "string",
+            "enum": [
+              "Search",
+              "Shopping",
+              "Audience",
+              "PerformanceMax",
+              "Hotel",
+              "App"
+            ],
+            "description": "Native type of campaignId, used to verify that it belongs to the account. Dynamic Search campaigns use Search with DynamicSearchAdsSetting."
+          },
+          "adGroupId": {
+            "description": "Optional ad group ID in the selected campaign. Omit it to target the campaign itself.",
+            "type": "string"
+          },
+          "adExtensionId": {
+            "type": "string",
+            "description": "Numeric ID of an ad extension in the selected account."
+          },
+          "confirm": {
+            "description": "False returns a local preview and sends nothing. True applies this exact change, after the user approved it.",
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accountId",
           "campaignId",
           "campaignType",
-          "adGroupId",
-          "criterionType",
-          "data"
+          "adExtensionId"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false

@@ -35,6 +35,12 @@ export const TOKEN_HOSTS = {
  */
 export const REPORT_DOWNLOAD_HOST_SUFFIXES = [".bingads.microsoft.com", ".blob.core.windows.net"] as const;
 
+/**
+ * Microsoft's geographic targeting file is an Azure blob whose link
+ * GetGeoLocationsFileUrl returns. It is fetched without credentials.
+ */
+export const LOCATION_FILE_HOST = /^[a-z0-9-]+\.blob\.core\.windows\.net$/;
+
 export function apiBase(environment: BingEnvironment, service: "campaign" | "customer" | "reporting"): string {
   if (environment !== "production" && environment !== "sandbox") throw new Error("Invalid Microsoft Advertising environment.");
   return API_HOSTS[environment][service];

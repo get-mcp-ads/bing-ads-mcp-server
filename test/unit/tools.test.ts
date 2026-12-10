@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readBingReport, reportReceipt, verifyReportReceipt } from "../../src/reporting.js";
 import { SECRETS, json, makeZip, provider, tools } from "./helpers.js";
@@ -20,6 +22,9 @@ const READ_ARGS: Record<string, Record<string, unknown>> = {
   bing_get_videos: { accountId: "1" },
   bing_get_asset_groups: { accountId: "1", campaignId: "5" },
   bing_get_geo_file: { accountId: "1" },
+  bing_get_negative_keywords: { accountId: "1", campaignId: "5", campaignType: "Search" },
+  bing_get_ad_extensions: { accountId: "1", campaignId: "5", campaignType: "Search", adGroupId: "6" },
+  bing_search_locations: { accountId: "1", countries: ["FR"] },
   bing_list_ad_creatives: { accountId: "1" },
   bing_get_insights: { accountId: "1", reportType: "AccountPerformanceReportRequest", since: "2026-09-01", until: "2026-09-07", columns: ["Spend"] },
   bing_get_report: { accountId: "1", receipt: "x" },
@@ -48,6 +53,12 @@ const WRITE_ARGS: Record<string, Record<string, unknown>> = {
   bing_update_campaign_targeting: { accountId: "1", campaignId: "5", campaignType: "Search", criterionType: "Targets", data: { Id: "11" } },
   bing_add_ad_group_targeting: { accountId: "1", campaignId: "5", campaignType: "Search", adGroupId: "6", criterionType: "Targets", data: { Type: "BiddableAdGroupCriterion" } },
   bing_update_ad_group_targeting: { accountId: "1", campaignId: "5", campaignType: "Search", adGroupId: "6", criterionType: "Targets", data: { Id: "12" } },
+  bing_delete_campaign: { accountId: "1", campaignId: "5", campaignType: "Search" },
+  bing_delete_ad_group: { accountId: "1", campaignId: "5", campaignType: "Search", adGroupId: "6" },
+  bing_apply_customer_list_user_data: { accountId: "1", audienceId: "9", members: [{ email: "Person@Example.com " }] },
+  bing_add_negative_keywords: { accountId: "1", campaignId: "5", campaignType: "Search", keywords: [{ text: "free", matchType: "Phrase" }] },
+  bing_create_ad_extension: { accountId: "1", data: { Type: "CalloutAdExtension", Text: "Free returns" } },
+  bing_associate_ad_extension: { accountId: "1", campaignId: "5", campaignType: "Search", adExtensionId: "13" },
 };
 
 describe("account allowlist", () => {
@@ -91,7 +102,7 @@ describe("preview versus confirm", () => {
     const { run, entries } = tools();
     const writes = [...entries].filter(([, e]) => Object.hasOwn(e.shape, "confirm")).map(([name]) => name).sort();
     expect(writes).toEqual(Object.keys(WRITE_ARGS).sort());
-    expect(writes).toHaveLength(23);
+    expect(writes).toHaveLength(29);
     const { fetcher } = provider();
     for (const name of writes) {
       const r = await run(name, WRITE_ARGS[name]);
@@ -140,12 +151,130 @@ describe("preview versus confirm", () => {
     expect(bodies()[1]).toEqual({ Account: { Id: 1, ParentCustomerId: 2, Name: "FR_Search", LastModifiedTime: "2026-10-01T10:00:00" } });
   });
 
-  it("reports a partial application instead of claiming success", async () => {
+  it("reports a refusal of every item as rejected, without the free-form message", async () => {
     const { run } = tools();
-    provider(owned(), json({ CampaignIds: [null], PartialErrors: [{ Index: 0, Code: 1234 }] }));
+    provider(owned(), json({ CampaignIds: [null], PartialErrors: [{ Index: 0, Code: 4733, ErrorCode: "ConversionGoalCriteriaNotMetForBiddingScheme", Message: "There must be a goal" }] }));
     const r = await run("bing_create_campaign", { ...WRITE_ARGS.bing_create_campaign, confirm: true });
-    expect(r.data.applied).toBe("partial");
-    expect(r.data.reconcile).toContain("Read back");
+    expect(r.isError).toBe(true);
+    expect(r.data).toMatchObject({ applied: false, outcome: "rejected", errors: [{ code: 4733, errorCode: "ConversionGoalCriteriaNotMetForBiddingScheme" }] });
+    expect(r.data.error).toContain("Nothing was created or changed");
+    expect(r.text).not.toContain("There must");
+  });
+
+  it("reports an HTTP 400 on a write as rejected, never as an uncertain write", async () => {
+    const { run } = tools();
+    provider(owned(), json({ Errors: [{ Code: 100, ErrorCode: "InvalidValue", FieldPath: "Campaigns[0].BiddingScheme" }] }, 400));
+    const r = await run("bing_create_campaign", { ...WRITE_ARGS.bing_create_campaign, confirm: true });
+    expect(r.data).toMatchObject({ applied: false, outcome: "rejected" });
+    expect(r.data.error).toContain("HTTP 400: 100 InvalidValue at Campaigns[0].BiddingScheme");
+  });
+
+  it("keeps the answer of a partly applied write and never marks it rejected", async () => {
+    const { run } = tools();
+    const { bodies } = provider(owned(), json({ Campaigns: [{ Id: 5 }] }), json({ AdGroups: [{ Id: 6 }] }), json({ AdGroupCriterionIds: ["7", null, "9"], NestedPartialErrors: [{ Index: 1, Code: 1234 }] }));
+    const devices = ["Computers", "Smartphones", "Tablets"].map(DeviceName => ({ Type: "BiddableAdGroupCriterion", Criterion: { Type: "DeviceCriterion", DeviceName }, CriterionBid: { Type: "BidMultiplier", Multiplier: 0 } }));
+    const r = await run("bing_add_ad_group_targeting", { accountId: "1", campaignId: "5", campaignType: "Search", adGroupId: "6", criterionType: "Targets", data: devices, confirm: true });
+    expect(r.data).toMatchObject({ applied: "partial", result: { AdGroupCriterionIds: ["7", null, "9"] } });
+    expect(r.data.outcome).toBeUndefined();
+    expect(r.data.reconcile).toContain("never replay");
+    // Microsoft refuses a lone device criterion (2957): the set travels in one request.
+    expect(bodies()[3].AdGroupCriterions).toEqual(devices.map(d => ({ ...d, AdGroupId: "6" })));
+  });
+
+  it("returns warnings when every item was applied despite PartialErrors", async () => {
+    const { run } = tools();
+    provider(owned(), json({ CampaignIds: ["5"], PartialErrors: [{ Index: 0, Code: 1234 }] }));
+    const r = await run("bing_create_campaign", { accountId: "1", confirm: true, data: { Name: "x", CampaignType: "App" } });
+    expect(r.data).toMatchObject({ applied: true, warnings: [{ code: 1234 }], response: { CampaignIds: ["5"] } });
+  });
+
+  it("leaves a refused read as an ordinary error", async () => {
+    const { run } = tools();
+    provider(owned(), json({ Campaigns: [{ Id: 5 }] }), json({ AdGroups: [{ Id: 6 }] }), json({ Errors: [{ Code: 5123 }] }, 400));
+    const r = await run("bing_get_targeting", { accountId: "1", campaignId: "5", campaignType: "Search", adGroupId: "6", criterionType: "Genre" });
+    expect(r.data.error).toContain("400 (5123)");
+    expect(r.data.outcome).toBeUndefined();
+  });
+
+  it("creates conversion goals Paused and excluded, unless explicitly included in bidding", async () => {
+    const { run } = tools();
+    const { fetcher } = provider();
+    const goal = { Name: "Sign-up", Type: "Url", UrlExpression: "example.com/thanks", UrlOperator: "Contains", TagId: "100", Status: "Active", ExcludeFromBidding: false };
+    expect((await run("bing_create_conversion_goal", { accountId: "1", data: goal })).data.body.ConversionGoals[0]).toMatchObject({ Scope: "Account", Status: "Paused", ExcludeFromBidding: true });
+    const included = await run("bing_create_conversion_goal", { accountId: "1", data: goal, includeInBidding: true });
+    expect(included.data.body.ConversionGoals[0]).toMatchObject({ Scope: "Account", Status: "Active", ExcludeFromBidding: false, TagId: "100" });
+    expect((await run("bing_create_uet_tag", { accountId: "1", data: { Name: "tag" }, includeInBidding: true })).isError).toBe(true);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("sends the 4X1 and 1X2 image sub types Microsoft accepts, whatever the case written", async () => {
+    const { run } = tools();
+    provider();
+    const images = [{ Asset: { Type: "ImageAsset", SubType: "ImageMedia4x1", Id: "7" } }, { Asset: { Type: "ImageAsset", SubType: "ImageMedia1X2", Id: "8" } }, { Asset: { Type: "ImageAsset", SubType: "SquareImageMedia", Id: "9" } }];
+    const ad = await run("bing_create_ad", { accountId: "1", campaignId: "5", campaignType: "Search", adGroupId: "6", data: { Type: "ResponsiveAd", Images: images } });
+    const assetGroup = await run("bing_create_asset_group", { accountId: "1", campaignId: "5", data: { Name: "x", Images: images } });
+    for (const sent of [ad.data.body.Ads[0].Images, assetGroup.data.body.AssetGroups[0].Images]) {
+      expect(sent.map((i: { Asset: { SubType: string } }) => i.Asset.SubType)).toEqual(["ImageMedia4X1", "ImageMedia1X2", "SquareImageMedia"]);
+    }
+  });
+
+  it("previews a deletion as permanent, then deletes after the ownership read and confirms it is gone", async () => {
+    const { run } = tools();
+    const { api, bodies, fetcher } = provider(owned(), json({ Campaigns: [{ Id: 5, Status: "Paused" }] }), json({ PartialErrors: [] }), json({ Campaigns: [null] }));
+    const preview = await run("bing_delete_campaign", WRITE_ARGS.bing_delete_campaign);
+    expect(preview.data).toMatchObject({ applied: false, permanent: true, target: { campaignId: "5" } });
+    expect(fetcher).not.toHaveBeenCalled();
+    const done = await run("bing_delete_campaign", { ...WRITE_ARGS.bing_delete_campaign, confirm: true });
+    expect(api().map(([url, init]) => `${init!.method} ${new URL(String(url)).pathname}`)).toEqual([
+      "POST /CustomerManagement/v13/Account/Query", "POST /CampaignManagement/v13/Campaigns/QueryByIds", "DELETE /CampaignManagement/v13/Campaigns", "POST /CampaignManagement/v13/Campaigns/QueryByIds",
+    ]);
+    expect(bodies()[2]).toEqual({ AccountId: "1", CampaignIds: ["5"] });
+    expect(done.data).toMatchObject({ applied: true, deleted: { campaignId: "5" }, verification: { confirmed: true } });
+  });
+
+  it("hashes customer list emails, never returns them, and checks the list before uploading", async () => {
+    const { run } = tools();
+    provider();
+    const preview = await run("bing_apply_customer_list_user_data", WRITE_ARGS.bing_apply_customer_list_user_data);
+    expect(preview.data).toMatchObject({ applied: false, members: 1, actionType: "Add" });
+    expect(preview.text.toLowerCase()).not.toContain("person@example.com");
+    expect((await run("bing_apply_customer_list_user_data", { accountId: "1", audienceId: "9", members: [{ email: "not-an-email" }] })).isError).toBe(true);
+    const hash = createHash("sha256").update("person@example.com").digest("hex");
+    const { bodies } = provider(owned(), json({ Audiences: [{ Id: 9, Type: "CustomerList", Scope: "Account", ParentId: 1 }] }), json({ PartialErrors: [] }));
+    const done = await run("bing_apply_customer_list_user_data", { ...WRITE_ARGS.bing_apply_customer_list_user_data, confirm: true });
+    expect(done.data).toMatchObject({ applied: true, members: 1 });
+    expect(done.text).not.toContain(hash);
+    expect(bodies()[2]).toEqual({ CustomerListUserData: { ActionType: "Add", AudienceId: "9", CustomerListItemSubType: "Email", CustomerListItems: [hash] } });
+    provider(owned(), json({ Audiences: [{ Id: 9, Type: "CustomerList", Scope: "Customer", ParentId: 2 }] }));
+    expect((await run("bing_apply_customer_list_user_data", { ...WRITE_ARGS.bing_apply_customer_list_user_data, confirm: true })).data.error).toContain("not a customer list owned");
+  });
+
+  it("adds negative keywords to an owned ad group and reads them back with the campaign as parent", async () => {
+    const { run } = tools();
+    provider();
+    const preview = await run("bing_add_negative_keywords", { accountId: "1", campaignId: "5", campaignType: "Search", adGroupId: "6", keywords: [{ text: "free", matchType: "Phrase" }] });
+    expect(preview.data.body).toEqual({ EntityNegativeKeywords: [{ EntityId: "6", EntityType: "AdGroup", NegativeKeywords: [{ Text: "free", MatchType: "Phrase" }] }] });
+    expect((await run("bing_add_negative_keywords", { accountId: "1", campaignId: "5", campaignType: "Search", keywords: [{ text: "free", matchType: "Broad" }] })).isError).toBe(true);
+    const { bodies } = provider(owned(), json({ Campaigns: [{ Id: 5 }] }), json({ AdGroups: [{ Id: 6 }] }), json({ EntityNegativeKeywords: [] }));
+    await run("bing_get_negative_keywords", { accountId: "1", campaignId: "5", campaignType: "Search", adGroupId: "6" });
+    expect(bodies()[3]).toEqual({ EntityIds: ["6"], EntityType: "AdGroup", ParentEntityId: "5" });
+  });
+
+  it("creates ad extensions without a status and attaches them only to an owned campaign or ad group", async () => {
+    const { run } = tools();
+    const { fetcher } = provider();
+    const sitelink = { Type: "SitelinkAdExtension", DisplayText: "Pricing", FinalUrls: ["https://www.example.com/pricing"] };
+    expect((await run("bing_create_ad_extension", { accountId: "1", data: sitelink })).data.body).toEqual({ AccountId: "1", AdExtensions: [sitelink] });
+    for (const data of [{ ...sitelink, Status: "Active" }, { ...sitelink, Type: "Sitelink2" }]) expect((await run("bing_create_ad_extension", { accountId: "1", data })).isError).toBe(true);
+    expect((await run("bing_associate_ad_extension", WRITE_ARGS.bing_associate_ad_extension)).data.body).toEqual({ AccountId: "1", AssociationType: "Campaign", AdExtensionIdToEntityIdAssociations: [{ AdExtensionId: "13", EntityId: "5" }] });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("says when Microsoft reused an existing video instead of importing a new one", async () => {
+    const { run } = tools();
+    provider(owned(), json({ VideoIds: ["44"] }), json({ Videos: [{ Id: 44, Description: "earlier clip" }] }));
+    const r = await run("bing_import_video", { ...WRITE_ARGS.bing_import_video, confirm: true });
+    expect(r.data).toMatchObject({ applied: true, existing: true, reusedVideos: [{ id: "44", description: "earlier clip" }] });
   });
 
   it("refuses a video update when the account does not return that video", async () => {
@@ -168,7 +297,38 @@ describe("preview versus confirm", () => {
   it("does not register write tools unless writes are enabled", () => {
     const { entries } = tools({ enableWrites: false });
     expect([...entries.values()].some(e => Object.hasOwn(e.shape, "confirm"))).toBe(false);
-    expect(entries.size).toBe(20);
+    expect(entries.size).toBe(23);
+  });
+});
+
+describe("audiences and locations", () => {
+  it("reads audiences under Microsoft's short audience type names", async () => {
+    const { run } = tools();
+    const { bodies } = provider(owned(), json({ Audiences: [] }));
+    await run("bing_get_audiences", { accountId: "1", type: "InMarketAudience" });
+    expect(bodies()[1]).toEqual({ AudienceIds: null, Type: "InMarket" });
+  });
+
+  it("checks the account, asks Microsoft for the file link, then streams the file without credentials", async () => {
+    const { run } = tools();
+    const csv = "Location Id,Bing Display Name,Location Type,Replaces,Status,AdWords Location Id\r\n100,France,Country,,Active,1\r\n101,Lyon|Auvergne-Rhone-Alpes|France,City,,Active,2\r\n";
+    const fileUrl = "https://geostore.blob.core.windows.net/geo/GeoLocations.csv?sig=x";
+    const { api } = provider(owned(), json({ FileUrl: fileUrl, LastModifiedTimeUtc: "2026-03-31T00:00:00Z" }), new Response(gzipSync(csv)));
+    const r = await run("bing_search_locations", { accountId: "1", countries: ["FR"], places: [{ kind: "city", name: "Lyon", countryCode: "FR" }] });
+    expect(r.data).toMatchObject({ dataKind: "microsoft_locations", fileLastModified: "2026-03-31T00:00:00Z", readOnly: true, countries: [{ countryCode: "FR", candidates: [{ locationId: "100" }] }], places: [{ name: "Lyon", candidates: [{ locationId: "101" }] }] });
+    expect(JSON.parse(String(api()[1]![1]!.body))).toEqual({ Version: "2.0", LanguageLocale: "en", CompressionType: "GZip" });
+    expect(String(api()[2]![0])).toBe(fileUrl);
+    expect(api()[2]![1]).toMatchObject({ redirect: "error" });
+    expect(api()[2]![1]!.headers).toBeUndefined();
+  });
+
+  it("refuses an empty lookup and a file link on another host", async () => {
+    const { run } = tools();
+    const { fetcher } = provider();
+    expect((await run("bing_search_locations", { accountId: "1" })).data.error).toContain("at least one");
+    expect(fetcher).not.toHaveBeenCalled();
+    provider(owned(), json({ FileUrl: "https://example.com/GeoLocations.csv" }));
+    expect((await run("bing_search_locations", { accountId: "1", countries: ["FR"] })).data.error).toContain("unexpected location file link");
   });
 });
 

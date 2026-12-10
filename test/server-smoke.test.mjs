@@ -14,13 +14,13 @@ const env = {
   BING_ADS_CUSTOMER_ID: "2", BING_ADS_ACCOUNT_IDS: "1",
 };
 
-test("the read-only server lists 20 read tools and no write tool over stdio", async () => {
+test("the read-only server lists 23 read tools and no write tool over stdio", async () => {
   const transport = new StdioClientTransport({ command: process.execPath, args: ["dist/cli.js"], env, stderr: "pipe" });
   const client = new Client({ name: "bing-ads-smoke", version: "0.0.0" });
   try {
     await client.connect(transport, { timeout: 15000 });
     const { tools } = await client.listTools(undefined, { timeout: 15000 });
-    assert.equal(tools.length, 20);
+    assert.equal(tools.length, 23);
     assert.ok(tools.every(t => t.annotations.readOnlyHint === true));
     for (const name of ["bing_list_accounts", "bing_health_check", "bing_get_campaigns", "bing_get_insights", "bing_get_report", "bing_get_setup_guide"]) {
       assert.ok(tools.some(t => t.name === name), `missing ${name}`);

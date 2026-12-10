@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.1.0 - 2026-12-10 - Deletions, negative keywords, ad extensions and location search
+- Add `bing_search_locations`: find Microsoft location IDs for countries by ISO code, and for regions, cities and postal codes by English name within a country, from Microsoft's current geographic targeting file.
+- Add `bing_get_negative_keywords` and `bing_add_negative_keywords` for an owned campaign or ad group, Exact or Phrase match.
+- Add `bing_get_ad_extensions`, `bing_create_ad_extension` and `bing_associate_ad_extension`: ad extensions (assets) are created in the account library without a status and attached only to an owned campaign or ad group.
+- Add `bing_delete_campaign` and `bing_delete_ad_group`. The preview states that Microsoft cannot restore the entity; the confirmed call reads ownership first and reads the entity back afterwards.
+- Add `bing_apply_customer_list_user_data` to add or remove people on an account-owned customer list. Emails are normalized and hashed with SHA-256 by the server; previews and results carry counts only.
+- `bing_create_conversion_goal` takes `includeInBidding` (default false). True creates the goal Active and counted by automated bidding, which Maximize conversions campaigns need.
+- Targeting write tools accept a set of up to 10 criteria sent in one request. Microsoft refuses a lone device criterion, so Computers, Smartphones and Tablets travel together.
+- A write that Microsoft refuses entirely, with an HTTP 4xx or with PartialErrors and no returned ID, now reports `outcome: "rejected"` and `applied: false`. A write applied for only some items reports `applied: "partial"` with the answer kept, and a write with every ID returned reports its errors as `warnings`.
+- Provider errors now name the field path next to the numeric code and symbol. Free-form provider messages are still never returned.
+- Campaign reads request lifetime budget and bid strategy fields, so lifetime-budget campaigns are listed and Target impression share and Maximize conversion value strategies no longer read back null. Asset group reads return search themes and URL fields.
+- `bing_get_audiences` reads custom, in-market and product audiences under Microsoft's audience type names, and adds impression-based remarketing lists and custom segments. `bing_get_targeting` adds combined lists, customer lists, similar and impression-based remarketing lists, and genre criteria.
+- Campaign type `App` is accepted. Image sub types written `ImageMedia4x1` or `ImageMedia1x2` are sent with the upper-case X that Microsoft accepts.
+- `bing_import_video` says when Microsoft returned an existing video for the same source URL instead of importing a new one.
+
 ## 1.0.2 - 2026-11-08 - Maintainer metadata update
 - List the getmcpads team as maintainer in `package.json`, the README and `SOURCE_SYNC.md`.
 - No change to tools, parameters, descriptions or runtime behaviour.

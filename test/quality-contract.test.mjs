@@ -33,7 +33,7 @@ test("metadata is complete over MCP; write tools require explicit opt-in", async
         } else assert.equal(tool.inputSchema.properties?.confirm, undefined, tool.name);
         for (const [key, schema] of Object.entries(tool.inputSchema.properties || {})) assert.ok(schema.description, `${tool.name}.${key}`);
       }
-      assert.equal(tools.filter(t => !t.annotations.readOnlyHint).length, enabled ? 23 : 0);
+      assert.equal(tools.filter(t => !t.annotations.readOnlyHint).length, enabled ? 29 : 0);
       assert.equal(client.getServerVersion().websiteUrl, pkg.homepage);
       assert.equal(client.getServerVersion().version, pkg.version);
     });

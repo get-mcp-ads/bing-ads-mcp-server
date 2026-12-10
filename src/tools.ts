@@ -3,13 +3,15 @@
  * Copyright 2026 GetMCPAds. https://www.getmcpads.com
  * SPDX-License-Identifier: Apache-2.0
  */
+import { createHash } from "node:crypto";
 import { z } from "zod";
-import { BingClient, bingId, type BingRow, type BingScope } from "./client.js";
+import { BingApiError, BingClient, bingErrorDetails, bingErrorLabel, bingId, type BingErrorDetail, type BingRow, type BingScope } from "./client.js";
 import { isBingId, type BingConfig } from "./config.js";
 import { bingAdCreatives } from "./creatives.js";
 import { setupGuide } from "./guide.js";
 import { redactSecretFields, redactText } from "./http.js";
-import type { BingOperation } from "./operations.js";
+import { searchLocations, type LocationQuery } from "./locations.js";
+import { BING_OPERATIONS, type BingOperation } from "./operations.js";
 import { PARAMETER_DESCRIPTIONS as D } from "./parameter-descriptions.js";
 import { BING_REPORT_TIMEZONES, pollBingReport, reportReceipt, verifyReportReceipt } from "./reporting.js";
 import { isPublicHttpsUrl } from "./safety.js";
@@ -25,10 +27,18 @@ export type Collector = {
 const id = (description: string) => z.string().refine(isBingId, "Use a numeric Microsoft Advertising ID.").describe(description);
 const ids = (description: string, max = 100) => z.array(id("Numeric Microsoft Advertising ID.")).min(1).max(max).describe(description);
 const accountId = id(D.accountId!);
-const campaignType = z.enum(["Search", "Shopping", "Audience", "PerformanceMax", "Hotel"]).describe(D.campaignType!);
+const campaignType = z.enum(["Search", "Shopping", "Audience", "PerformanceMax", "Hotel", "App"]).describe(D.campaignType!);
 const account = { accountId };
 const campaign = { ...account, campaignId: id(D.campaignId!), campaignType };
 const group = { ...campaign, adGroupId: id(D.adGroupId!) };
+/** A campaign, or one of its ad groups when adGroupId is given. */
+const parent = { ...campaign, adGroupId: id("Optional ad group ID in the selected campaign. Omit it to target the campaign itself.").optional() };
+const entityOf = (a: BingRow) => a.adGroupId
+  ? { level: "group" as const, EntityType: "AdGroup", EntityId: String(a.adGroupId) }
+  : { level: "campaign" as const, EntityType: "Campaign", EntityId: String(a.campaignId) };
+const EXTENSION_TYPES = ["SitelinkAdExtension", "CalloutAdExtension", "StructuredSnippetAdExtension", "ImageAdExtension", "CallAdExtension", "PriceAdExtension", "PromotionAdExtension", "LogoAdExtension", "ActionAdExtension", "LocationAdExtension", "FilterLinkAdExtension", "FlyerAdExtension", "VideoAdExtension", "DisclaimerAdExtension", "ReviewAdExtension", "AppAdExtension"] as const;
+/** Criterion type names that Microsoft spells differently as an AudienceType. */
+const AUDIENCE_TYPES: Record<string, string> = { CustomAudience: "Custom", InMarketAudience: "InMarket", ProductAudience: "Product" };
 const native = z.record(z.string(), z.unknown()).describe(D.data!);
 const confirm = z.boolean().prefault(false).describe(D.confirm!);
 const REPORT_TYPES = Object.keys(reportColumns.reports) as [keyof typeof reportColumns.reports, ...(keyof typeof reportColumns.reports)[]];
@@ -41,7 +51,43 @@ export function renamePreview(action: string, target: string, newName: string, d
   return { applied: false, action, change: { target, newName, ...details }, message: PREVIEW_MESSAGE };
 }
 
-function setup(collector: Collector, config: BingConfig, api: BingClient) {
+/** Microsoft refused every entity of a write: nothing was created or changed. */
+class BingRejection extends Error {
+  constructor(readonly details: BingErrorDetail[]) {
+    super(`Microsoft Advertising refused this request${details.length ? ` (${details.map(bingErrorLabel).join(", ")})` : ""}. Nothing was created or changed; correct it before trying again.`);
+  }
+}
+
+/** Microsoft applied only part of a multi-item write; its answer is kept. */
+class BingPartialWrite extends Error {
+  constructor(readonly result: BingRow, readonly details: BingErrorDetail[], created: number, sent: number) {
+    super(`Microsoft Advertising applied part of this request (${created} of ${sent}): ${details.map(bingErrorLabel).join(", ")}.`);
+  }
+}
+
+/** IDs a write returned: XxxIds lists, IdCollections ({ Ids }) and identities ({ Id }). */
+function returnedIds(r: BingRow): unknown[] | null {
+  const lists = Object.entries(r).filter(([k, v]) => /(Ids|Identities)$/.test(k) && Array.isArray(v)).map(([, v]) => v as unknown[]);
+  if (!lists.length) return null;
+  return lists.flat().flatMap(v => v && typeof v === "object" ? Array.isArray((v as BingRow).Ids) ? (v as BingRow).Ids as unknown[] : [(v as BingRow).Id ?? null] : [v]);
+}
+
+/**
+ * Microsoft reports refused entities in an HTTP 200 answer, as PartialErrors
+ * with a null ID. With errors and no returned ID, nothing was created or
+ * changed. With every ID returned, the errors are warnings. A mix is a partial
+ * write that must never be replayed.
+ */
+export function settleBingWrite(r: BingRow): BingRow {
+  const errors = [r.PartialErrors, r.NestedPartialErrors].flatMap(v => Array.isArray(v) ? v : []);
+  if (!errors.length) return r;
+  const details = bingErrorDetails(errors), returned = returnedIds(r);
+  if (returned?.length && returned.every(v => v != null)) return { ...r, warnings: details };
+  if (!returned || returned.every(v => v == null)) throw new BingRejection(details);
+  throw new BingPartialWrite(r, details, returned.filter(v => v != null).length, returned.length);
+}
+
+function setup(collector: Collector, config: BingConfig, api: BingClient, writes = false) {
   const allowed = config.allowedAccounts;
   const output = (data: unknown, error = false) => ({
     ...(error ? { isError: true } : {}),
@@ -53,7 +99,10 @@ function setup(collector: Collector, config: BingConfig, api: BingClient) {
     if (!Object.hasOwn(allowed, selected)) throw new Error("Microsoft Advertising account is not in BING_ADS_ACCOUNT_IDS.");
     return { accountId: selected, customerId: bingId(allowed[selected]) };
   };
-  const call = (a: BingRow, op: BingOperation, body: BingRow) => api.request(op, body, scope(a));
+  const call = async (a: BingRow, op: BingOperation, body: BingRow) => {
+    const result = await api.request(op, body, scope(a));
+    return BING_OPERATIONS[op].write ? settleBingWrite(result) : result;
+  };
   const list = (r: BingRow, field: string): BingRow[] => {
     if (!Array.isArray(r[field])) throw new Error("Microsoft Advertising returned an incomplete entity list.");
     return (r[field] as unknown[]).filter(v => v && typeof v === "object") as BingRow[];
@@ -77,6 +126,18 @@ function setup(collector: Collector, config: BingConfig, api: BingClient) {
   const add = (name: string, description: string, shape: Shape, fn: (a: BingRow) => Promise<unknown>) => collector.tool(`bing_${name}`, description, shape, async raw => {
     try { return output(await fn(z.object(shape).strict().parse(raw ?? {}))); }
     catch (e) {
+      // A 4xx answer, or a refusal of every entity, is conclusive: nothing changed.
+      if (writes && (e instanceof BingRejection || (e instanceof BingApiError && e.refused))) {
+        const details = e.details;
+        const listed = details.length ? `: ${details.map(bingErrorLabel).join(", ")}` : e instanceof BingApiError && e.codes.length ? `: ${e.codes.join(", ")}` : "";
+        return output({
+          error: e instanceof BingApiError ? `Microsoft Advertising refused this request (HTTP ${e.status}${listed}). Nothing was created or changed; ${e.status === 429 ? "wait before trying again" : "correct it before trying again"}.` : e.message,
+          applied: false, outcome: "rejected", errors: details,
+        }, true);
+      }
+      if (e instanceof BingPartialWrite) {
+        return output({ error: e.message, applied: "partial", errors: e.details, result: e.result, reconcile: "Some items were refused and the others were applied. Read back before resending only the refused items; never replay the whole request." }, true);
+      }
       const message = e instanceof z.ZodError ? `Invalid arguments: ${e.issues.map(i => `${i.path.join(".") || "input"} ${i.message}`).join("; ")}` : e instanceof Error ? e.message : "Microsoft Advertising request failed.";
       return output({ error: message, retry: Object.hasOwn(shape, "confirm") ? "Reconcile an uncertain write before retrying. A local preview is not provider acceptance." : "Fix the request or wait before retrying." }, true);
     }
@@ -84,10 +145,10 @@ function setup(collector: Collector, config: BingConfig, api: BingClient) {
   return { scope, call, list, own, add, output };
 }
 
-/** Confirmed write result. PartialErrors means some items were refused while others were applied. */
+/** Confirmed write result. Refusals and partial writes were already raised by settleBingWrite. */
 function applied(operation: string, response: BingRow) {
-  const partial = Array.isArray(response.PartialErrors) && response.PartialErrors.some(Boolean);
-  return { applied: partial ? "partial" : true, operation, response, ...(partial ? { reconcile: "Some items were refused and the others were applied. Read back before resending only the refused items." } : {}) };
+  const { warnings, ...rest } = response;
+  return { applied: true, operation, response: rest, ...(Array.isArray(warnings) && warnings.length ? { warnings } : {}) };
 }
 
 export function registerBingReads(collector: Collector, config: BingConfig, api: BingClient) {
@@ -123,7 +184,7 @@ export function registerBingReads(collector: Collector, config: BingConfig, api:
   add("get_targeting", "Read configured campaign or ad group targeting for one criterion type, inclusions and exclusions included. This is configuration, not demographic performance.", {
     ...campaign,
     adGroupId: id("Optional ad group ID. Omit it to read campaign-level criteria.").optional(),
-    criterionType: z.enum(["Age", "Gender", "DayTime", "Device", "Location", "LocationIntent", "Radius", "RemarketingList", "CustomAudience", "InMarketAudience", "ProductAudience", "Webpage", "ProductPartition"]).describe("Criterion type to read. Call once per type."),
+    criterionType: z.enum(["Age", "Gender", "DayTime", "Device", "Location", "LocationIntent", "Radius", "RemarketingList", "CustomAudience", "InMarketAudience", "ProductAudience", "CombinedList", "CustomerList", "SimilarRemarketingList", "ImpressionBasedRemarketingList", "Webpage", "ProductPartition", "Genre"]).describe("Criterion type to read. Call once per type."),
   }, async a => {
     await own(a, a.adGroupId ? "group" : "campaign");
     return a.adGroupId
@@ -132,10 +193,10 @@ export function registerBingReads(collector: Collector, config: BingConfig, api:
   });
   add("get_audiences", "Read audience configuration for one audience type. An empty audience does not establish that it can be matched or targeted.", {
     ...account,
-    type: z.enum(["RemarketingList", "CustomAudience", "InMarketAudience", "ProductAudience", "CombinedList", "CustomerList"]).describe("Audience type to read."),
+    type: z.enum(["RemarketingList", "CustomAudience", "InMarketAudience", "ProductAudience", "CombinedList", "CustomerList", "ImpressionBasedRemarketingList", "CustomSegment"]).describe("Audience type to read."),
     audienceIds: ids("Optional audience IDs. Omit to read every audience of this type.").optional(),
   }, async a => {
-    await own(a); return call(a, "getaudiencesbyids", { AudienceIds: a.audienceIds ?? null, Type: a.type });
+    await own(a); return call(a, "getaudiencesbyids", { AudienceIds: a.audienceIds ?? null, Type: AUDIENCE_TYPES[String(a.type)] ?? a.type });
   });
   add("get_uet_tags", "Read UET tracking tag configuration. Nothing is installed on a website.", { ...account, tagIds: ids("Optional UET tag IDs. Omit to read every tag.").optional() }, async a => {
     await own(a); return call(a, "getuettagsbyids", { TagIds: a.tagIds ?? null });
@@ -161,8 +222,34 @@ export function registerBingReads(collector: Collector, config: BingConfig, api:
   add("get_asset_groups", "Read Performance Max asset groups with their native creative configuration and status.", { ...account, campaignId: id("Numeric Performance Max campaign ID in the selected account.") }, async a => {
     a.campaignType = "PerformanceMax"; await own(a, "campaign"); return call(a, "getassetgroupsbycampaignid", { CampaignId: a.campaignId });
   });
-  add("get_geo_file", "Get Microsoft's current geographic targeting file link. Use its Location IDs; never reuse Google location IDs. The link is returned as data and not downloaded.", account, async a => {
+  add("get_negative_keywords", "Read the negative keywords of an owned campaign, or of one of its ad groups.", parent, async a => {
+    const target = entityOf(a); await own(a, target.level);
+    return call(a, "getnegativekeywordsbyentityids", { EntityIds: [target.EntityId], EntityType: target.EntityType, ...(a.adGroupId ? { ParentEntityId: a.campaignId } : {}) });
+  });
+  add("get_ad_extensions", "Read the ad extensions (assets) attached to an owned campaign or ad group, with their native content.", {
+    ...parent, types: z.array(z.enum(EXTENSION_TYPES)).min(1).max(EXTENSION_TYPES.length).prefault([...EXTENSION_TYPES]).describe("Extension types to read. Omit to read every type."),
+  }, async a => {
+    const target = entityOf(a); await own(a, target.level);
+    return call(a, "getadextensionsassociations", { AccountId: a.accountId, AdExtensionType: (a.types as string[]).join(", "), AssociationType: target.EntityType, EntityIds: [target.EntityId] });
+  });
+  add("get_geo_file", "Get Microsoft's current geographic targeting file link. Use its Location IDs; never reuse Google location IDs. The link is returned as data and not downloaded. To look up IDs by name, use bing_search_locations.", account, async a => {
     await own(a); return call(a, "getgeolocationsfileurl", { Version: "2.0", LanguageLocale: "en", CompressionType: "GZip" });
+  });
+  const iso2 = z.string().regex(/^[A-Z]{2}$/).describe("ISO 3166-1 alpha-2 country code, for example FR.");
+  add("search_locations", "Find Microsoft location IDs (LocationCriterion) in Microsoft's current geographic targeting file: countries by ISO code, and regions or states, cities and postal codes by their English name within one country. Returns the Active candidates with their display names; a name with several candidates is ambiguous. Write \"Springfield, Missouri\" to name a city with its region. Downloads and streams Microsoft's file once per call. Read-only.", {
+    ...account,
+    countries: z.array(iso2).max(60).prefault([]).describe("Country codes to resolve to Microsoft country location IDs."),
+    places: z.array(z.object({
+      kind: z.enum(["region", "city", "postal_code"]).describe("Kind of place."),
+      name: z.string().trim().min(1).max(100).describe("English name, or postal code. For a city, add its region after a comma to narrow it."),
+      countryCode: iso2,
+    }).strict()).max(6000).prefault([]).describe("Regions, cities and postal codes to resolve, each within its country."),
+  }, async a => {
+    if (!(a.countries as string[]).length && !(a.places as LocationQuery[]).length) throw new Error("Give at least one country or place to look up.");
+    await own(a);
+    const file = await call(a, "getgeolocationsfileurl", { Version: "2.0", LanguageLocale: "en", CompressionType: "GZip" });
+    const found = await searchLocations(file.FileUrl, a.countries as string[], a.places as LocationQuery[]);
+    return { dataKind: "microsoft_locations", fileLastModified: file.LastModifiedTimeUtc ?? null, ...found, readOnly: true, limitations: ["Names are matched against Microsoft's English display names, ignoring accents and punctuation.", "At most 20 candidates are returned per query."] };
   });
   add("list_ad_creatives", "List image assets linked to account-owned ads and Performance Max asset groups, with parent IDs and names. Bounded scan; no inferred delivery, video contents or KPI attribution.", {
     ...account,
@@ -241,8 +328,29 @@ function preview(config: BingConfig, operation: string, body: BingRow, data?: Bi
   };
 }
 
+/**
+ * Microsoft documents ImageMedia4x1 and ImageMedia1x2 but accepts only an
+ * upper-case X (error 3883 otherwise), so either spelling is sent upper-case.
+ */
+function imageSubTypes(data: BingRow): BingRow {
+  if (!Array.isArray(data.Images)) return data;
+  return { ...data, Images: data.Images.map(link => {
+    const asset = link && typeof link === "object" ? (link as BingRow).Asset as BingRow | undefined : undefined;
+    const sub = typeof asset?.SubType === "string" ? asset.SubType.replace(/^ImageMedia(\d+)x(\d+)$/, "ImageMedia$1X$2") : undefined;
+    return sub && sub !== asset!.SubType ? { ...(link as BingRow), Asset: { ...asset, SubType: sub } } : link;
+  }) };
+}
+
+/** Customer list members: SHA-256 of the trimmed, lowercased email, as Microsoft requires. */
+export function hashEmail(raw: string): string {
+  const email = raw.trim().toLowerCase();
+  const at = email.lastIndexOf("@");
+  if (at < 1 || at === email.length - 1 || /\s/.test(email) || !email.slice(at + 1).includes(".")) throw new Error("An email is not a valid address. Nothing was uploaded.");
+  return createHash("sha256").update(email).digest("hex");
+}
+
 export function registerBingWrites(collector: Collector, config: BingConfig, api: BingClient) {
-  const { scope, call, own, list, add } = setup(collector, config, api);
+  const { scope, call, own, list, add } = setup(collector, config, api, true);
   const specs = [
     ["campaign", "addcampaigns", "updatecampaigns", "Campaigns", account, "account"],
     ["ad_group", "addadgroups", "updateadgroups", "AdGroups", campaign, "campaign"],
@@ -256,7 +364,7 @@ export function registerBingWrites(collector: Collector, config: BingConfig, api
     const created = kind === "audience" ? "" : kind === "campaign" ? " Campaigns are created Paused." : ` ${label(kind)[0]!.toUpperCase()}${label(kind).slice(1)}s are created Paused.`;
     add(`${create ? "create" : "update"}_${kind}`, `${create ? "Create" : "Update"} a Microsoft Advertising ${label(kind)} with native fields. Preview by default.${create ? created : " Setting Status to Active can start spending."} Read bing_get_write_schema and the current configuration first.`, { ...shape, ...updateShape, data: native, confirm }, async a => {
       scope(a);
-      const data = payload(a.data, a, create, kind !== "audience");
+      const data = kind === "ad" ? imageSubTypes(payload(a.data, a, create, true)) : payload(a.data, a, create, kind !== "audience");
       if (!create) { if (data.Id != null && String(data.Id) !== a.id) throw new Error("Microsoft Advertising update ID mismatch."); data.Id = a.id; }
       if (kind === "campaign" && create) campaignType.parse(data.CampaignType);
       if (kind === "audience") {
@@ -297,6 +405,28 @@ export function registerBingWrites(collector: Collector, config: BingConfig, api
     await own(a, "campaign");
     return applied("updatecampaigns", await call(a, "updatecampaigns", { AccountId: a.accountId, Campaigns: [{ Id: a.campaignId, Name: a.name }] }));
   });
+  const deletion = (operation: string, target: Record<string, unknown>) => ({
+    ...preview(config, operation, {}), body: undefined, target, permanent: true,
+    message: "Preview only, nothing was sent. Microsoft cannot restore a deleted entity; pausing is the reversible choice. Ask the user to approve this exact deletion, then repeat the same call with confirm: true.",
+  });
+  add("delete_campaign", "Delete one campaign of the selected account, with its ad groups, ads and keywords. Microsoft cannot restore it; setting Status to Paused with bing_update_campaign is the reversible choice. Ownership is read first and the campaign is read back after deletion. Preview by default.", { ...campaign, confirm }, async a => {
+    scope(a);
+    if (!a.confirm) return deletion("deletecampaigns", { campaignId: a.campaignId });
+    await own(a, "campaign");
+    const response = await call(a, "deletecampaigns", { AccountId: a.accountId, CampaignIds: [a.campaignId] });
+    let after: BingRow | undefined, readFailed = false;
+    try { after = list(await call(a, "getcampaignsbyids", { AccountId: a.accountId, CampaignIds: [a.campaignId], CampaignType: a.campaignType }), "Campaigns").find(c => String(c.Id) === a.campaignId); } catch { readFailed = true; }
+    return { ...applied("deletecampaigns", response), deleted: { campaignId: a.campaignId }, verification: { confirmed: !readFailed && (!after || after.Status === "Deleted"), status: readFailed ? "read failed" : after?.Status ?? "not returned" } };
+  });
+  add("delete_ad_group", "Delete one ad group of the selected campaign, with its ads and keywords. Microsoft cannot restore it; setting Status to Paused with bing_update_ad_group is the reversible choice. Ownership is read first and the ad group is read back after deletion. Preview by default.", { ...group, confirm }, async a => {
+    scope(a);
+    if (!a.confirm) return deletion("deleteadgroups", { campaignId: a.campaignId, adGroupId: a.adGroupId });
+    await own(a, "group");
+    const response = await call(a, "deleteadgroups", { CampaignId: a.campaignId, AdGroupIds: [a.adGroupId] });
+    let after: BingRow | undefined, readFailed = false;
+    try { after = list(await call(a, "getadgroupsbyids", { CampaignId: a.campaignId, AdGroupIds: [a.adGroupId] }), "AdGroups").find(g => String(g.Id) === a.adGroupId); } catch { readFailed = true; }
+    return { ...applied("deleteadgroups", response), deleted: { adGroupId: a.adGroupId }, verification: { confirmed: !readFailed && (!after || after.Status === "Deleted"), status: readFailed ? "read failed" : after?.Status ?? "not returned" } };
+  });
   add("rename_ad_group", "Rename a Microsoft Advertising ad group. The name is the only thing that changes. Preview by default.", { ...group, name: name(256), confirm }, async a => {
     scope(a);
     if (!a.confirm) return renamePreview("bing_rename_ad_group", String(a.adGroupId), String(a.name), { environment: config.environment });
@@ -318,7 +448,16 @@ export function registerBingWrites(collector: Collector, config: BingConfig, api
   }, async a => {
     scope(a); const body = { Videos: [{ SourceUrl: a.sourceUrl, Description: a.description }] };
     if (!a.confirm) return preview(config, "addvideos", body);
-    await own(a); return applied("addvideos", await call(a, "addvideos", body));
+    await own(a);
+    const added = await call(a, "addvideos", body);
+    const videoIds = (Array.isArray(added.VideoIds) ? added.VideoIds : []).filter((v: unknown) => v != null).map(String);
+    if (!videoIds.length) return applied("addvideos", added);
+    // Microsoft answers an import of a source URL it already has with the existing video's ID.
+    let videos: BingRow[];
+    try { videos = list(await call(a, "getvideosbyids", { VideoIds: videoIds }), "Videos"); } catch { return applied("addvideos", added); }
+    const reused = videos.filter(v => v.Description !== a.description);
+    if (!reused.length) return applied("addvideos", added);
+    return { ...applied("addvideos", added), existing: true, reusedVideos: reused.map(v => ({ id: String(v.Id), description: v.Description ?? null })), message: "Microsoft already had a video from this source URL and returned its ID: no new video was created and the description given here was not applied. Use bing_update_video to change its description." };
   });
   add("update_video", "Update the description of an account-owned video asset. Does not change delivery or replace the video source. Preview by default; read back with bing_get_videos.", {
     ...account, videoId: id("Numeric ID of a video in the selected account."), description: z.string().min(1).max(500).describe("Replacement description for the video."), confirm,
@@ -342,36 +481,102 @@ export function registerBingWrites(collector: Collector, config: BingConfig, api
   add("create_asset_group", "Create a Paused Performance Max asset group with text and image assets. Requires an eligible campaign and every required asset. A local preview is not provider validation.", {
     ...account, campaignId: id("Numeric Performance Max campaign ID in the selected account."), data: native, confirm,
   }, async a => {
-    scope(a); const data = payload(a.data, a, true, true); const body = { CampaignId: a.campaignId, AssetGroups: [data] };
+    scope(a); const data = imageSubTypes(payload(a.data, a, true, true)); const body = { CampaignId: a.campaignId, AssetGroups: [data] };
     if (!a.confirm) return preview(config, "addassetgroups", body, data);
     await own({ ...a, campaignType: "PerformanceMax" }, "campaign"); return applied("addassetgroups", await call(a, "addassetgroups", body));
   });
+  // MaxConversions bidding is refused (4733 ConversionGoalCriteriaNotMetForBiddingScheme)
+  // while every goal is paused and excluded, so including a goal in bidding is an
+  // explicit choice. A goal spends nothing by itself.
+  const includeInBidding = z.boolean().prefault(false).describe("True creates the goal Active and counted by automated bidding (such as Maximize conversions) across the account. False keeps it Paused and excluded from bidding.");
   for (const [kind, operation, field, text] of [
     ["uet_tag", "adduettags", "UetTags", "Create a UET tag configuration. Nothing is installed on a website. Preview by default."],
-    ["conversion_goal", "addconversiongoals", "ConversionGoals", "Create a conversion goal configuration. It is created Paused, scoped to the account and excluded from bidding. No event is sent. Preview by default."],
-  ] as const) add(`create_${kind}`, text, { ...account, data: native, confirm }, async a => {
+    ["conversion_goal", "addconversiongoals", "ConversionGoals", "Create a conversion goal configuration, scoped to the account. It is created Paused and excluded from bidding unless includeInBidding is true. No event is sent. Preview by default."],
+  ] as const) add(`create_${kind}`, text, { ...account, data: native, ...(kind === "conversion_goal" ? { includeInBidding } : {}), confirm }, async a => {
     scope(a); const data = payload(a.data, a, true, false);
-    if (kind === "conversion_goal") { data.Scope = "Account"; data.Status = "Paused"; data.ExcludeFromBidding = true; }
+    if (kind === "conversion_goal") { data.Scope = "Account"; data.Status = a.includeInBidding ? "Active" : "Paused"; data.ExcludeFromBidding = !a.includeInBidding; }
     const body = { [field]: [data] };
     if (!a.confirm) return preview(config, operation, body, data);
     await own(a); return applied(operation, await call(a, operation, body));
   });
+  // Microsoft refuses a lone device criterion (2957): Computers, Smartphones and
+  // Tablets go together, so a criterion set travels in one request.
+  const criteria = z.union([native, z.array(native).min(1).max(10)]).describe("One native criterion object, or a set of up to 10 that Microsoft requires in one request (device criteria: Computers, Smartphones and Tablets together). Read bing_get_write_schema first.");
   for (const isGroup of [false, true]) for (const update of [false, true]) {
     const level = isGroup ? "ad group" : "campaign";
-    add(`${update ? "update" : "add"}_${isGroup ? "ad_group" : "campaign"}_targeting`, `${update ? "Update" : "Add"} one native ${level} targeting criterion. Read current targeting first. Use Targets for demographic, location and device criteria and Audience for audience associations. Criteria that are not sent are left unchanged. Preview by default.`, {
+    add(`${update ? "update" : "add"}_${isGroup ? "ad_group" : "campaign"}_targeting`, `${update ? "Update" : "Add"} native ${level} targeting criteria, one or a set sent together. Read current targeting first. Use Targets for demographic, location, device and genre criteria and Audience for audience associations. Criteria that are not sent are left unchanged. Preview by default.`, {
       ...(isGroup ? group : campaign),
       criterionType: z.enum(["Targets", "Audience", "Webpage", "ProductPartition"]).describe("Write category: Targets for demographics, location and devices; Audience for audience associations. Reads use the specific criterion type."),
-      data: native, confirm,
+      data: criteria, confirm,
     }, async a => {
-      scope(a); const data = payload(a.data, a, !update, false);
-      const parent = isGroup ? "AdGroupId" : "CampaignId"; const parentId = isGroup ? a.adGroupId : a.campaignId;
-      if (data[parent] != null && String(data[parent]) !== parentId) throw new Error("Microsoft Advertising criterion parent mismatch.");
-      data[parent] = parentId;
-      if (update) bingId(data.Id);
+      scope(a);
+      const parentField = isGroup ? "AdGroupId" : "CampaignId"; const parentId = isGroup ? a.adGroupId : a.campaignId;
+      const items = (Array.isArray(a.data) ? a.data : [a.data]).map(raw => {
+        const data = payload(raw, a, !update, false);
+        if (data[parentField] != null && String(data[parentField]) !== parentId) throw new Error("Microsoft Advertising criterion parent mismatch.");
+        data[parentField] = parentId;
+        if (update) bingId(data.Id);
+        return data;
+      });
       const op = `${update ? "update" : "add"}${isGroup ? "adgroup" : "campaign"}criterions` as BingOperation;
-      const body = { CriterionType: a.criterionType, [isGroup ? "AdGroupCriterions" : "CampaignCriterions"]: [data] };
-      if (!a.confirm) return preview(config, op, body, data);
+      const body = { CriterionType: a.criterionType, [isGroup ? "AdGroupCriterions" : "CampaignCriterions"]: items };
+      if (!a.confirm) return preview(config, op, body);
       await own(a, isGroup ? "group" : "campaign"); return applied(op, await call(a, op, body));
     });
   }
+
+  add("apply_customer_list_user_data", "Add or remove people on an account-owned customer list (CustomerList audience). Emails are normalized and SHA-256 hashed by this server; the preview and the answer carry counts, never the addresses or hashes. Microsoft accepts emails only. Customer data needs Microsoft's Customer Match terms: accepted once in the Microsoft Advertising web app, or through acceptCustomerMatchTerms on behalf of an account owner who explicitly agreed. A list serves only once Microsoft matches at least 300 people. Preview by default.", {
+    ...account,
+    audienceId: id("ID of a CustomerList audience owned by the selected account."),
+    actionType: z.enum(["Add", "Remove"]).prefault("Add").describe("Add uploads people; Remove takes them off the list."),
+    members: z.array(z.object({ email: z.string().trim().min(3).max(320).describe("Email address of a person who gave consent. Hashed with SHA-256 by this server before upload.") }).strict()).min(1).max(1000).describe("People who agreed to it, one email each, up to 1,000 per call. Raw addresses are never sent to Microsoft or returned."),
+    acceptCustomerMatchTerms: z.boolean().optional().describe("True only when the account owner explicitly accepts Microsoft's Customer Match terms for this upload. Omit it when they were accepted in the web app; false makes Microsoft refuse the upload."),
+    confirm,
+  }, async a => {
+    scope(a);
+    const items = (a.members as { email: string }[]).map(m => hashEmail(m.email));
+    const summary = {
+      audienceId: a.audienceId, actionType: a.actionType, members: items.length, hashing: "SHA-256 of the trimmed, lowercased email",
+      acceptCustomerMatchTerms: a.acceptCustomerMatchTerms ?? "not sent: Microsoft uses the terms acceptance recorded on the account and refuses the upload if there is none",
+    };
+    if (!a.confirm) return { ...preview(config, "applycustomerlistuserdata", {}), body: undefined, ...summary };
+    await own(a);
+    const lists = list(await call(a, "getaudiencesbyids", { AudienceIds: [a.audienceId], Type: "CustomerList" }), "Audiences");
+    if (!lists.some(r => String(r.Id) === a.audienceId && r.Scope === "Account" && String(r.ParentId) === a.accountId)) throw new Error("This audience is not a customer list owned by the selected account. Nothing was uploaded.");
+    const r = await call(a, "applycustomerlistuserdata", { CustomerListUserData: {
+      ActionType: a.actionType, AudienceId: a.audienceId, CustomerListItemSubType: "Email", CustomerListItems: items,
+      ...(a.acceptCustomerMatchTerms === undefined ? {} : { AcceptCustomerMatchTerm: a.acceptCustomerMatchTerms }),
+    } });
+    return { ...applied("applycustomerlistuserdata", r), ...summary };
+  });
+
+  // Negative keywords and ad extensions attach to an owned campaign or ad group,
+  // never to the account, which would also reach campaigns that were not chosen.
+  add("add_negative_keywords", "Add negative keywords to an owned campaign or ad group. Exact or Phrase match only. Existing negative keywords are kept. Preview by default.", {
+    ...parent,
+    keywords: z.array(z.object({ text: z.string().trim().min(1).max(100).describe("Negative keyword text."), matchType: z.enum(["Exact", "Phrase"]).describe("Match type.") }).strict()).min(1).max(100).describe("Negative keywords and their match types, up to 100."),
+    confirm,
+  }, async a => {
+    scope(a); const target = entityOf(a);
+    const body = { EntityNegativeKeywords: [{ EntityId: target.EntityId, EntityType: target.EntityType, NegativeKeywords: (a.keywords as { text: string; matchType: string }[]).map(k => ({ Text: k.text, MatchType: k.matchType })) }] };
+    if (!a.confirm) return preview(config, "addnegativekeywordstoentities", body);
+    await own(a, target.level); return applied("addnegativekeywordstoentities", await call(a, "addnegativekeywordstoentities", body));
+  });
+  add("create_ad_extension", "Create one ad extension (asset) in the account library: sitelink, callout, structured snippet, image, call, price, promotion, logo and other native types. It serves only once attached with bing_associate_ad_extension, under that campaign's or ad group's own status. Preview by default.", { ...account, data: native, confirm }, async a => {
+    scope(a); const data = payload(a.data, a, true, false);
+    if (!EXTENSION_TYPES.includes(data.Type as typeof EXTENSION_TYPES[number])) throw new Error(`Microsoft Advertising ad extension Type must be one of ${EXTENSION_TYPES.join(", ")}.`);
+    // Extensions have no paused state: delivery follows the entity they are attached to.
+    if (data.Status != null) throw new Error("Omit Status: an ad extension serves only through the campaign or ad group it is attached to.");
+    const body = { AccountId: a.accountId, AdExtensions: [data] };
+    if (!a.confirm) return preview(config, "addadextensions", body);
+    await own(a); return applied("addadextensions", await call(a, "addadextensions", body));
+  });
+  add("associate_ad_extension", "Attach an account ad extension to an owned campaign or ad group. Account-level association is not exposed. Preview by default.", {
+    ...parent, adExtensionId: id("Numeric ID of an ad extension in the selected account."), confirm,
+  }, async a => {
+    scope(a); const target = entityOf(a);
+    const body = { AccountId: a.accountId, AssociationType: target.EntityType, AdExtensionIdToEntityIdAssociations: [{ AdExtensionId: a.adExtensionId, EntityId: target.EntityId }] };
+    if (!a.confirm) return preview(config, "setadextensionsassociations", body);
+    await own(a, target.level); return applied("setadextensionsassociations", await call(a, "setadextensionsassociations", body));
+  });
 }

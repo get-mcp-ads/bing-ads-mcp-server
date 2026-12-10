@@ -4,13 +4,14 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * REST v13 operations used by the tools, checked against the Microsoft
- * Advertising API reference on 2026-09-11. This is a closed list: the client
+ * Advertising API reference on 2026-09-11, with deletions, customer list
+ * members, negative keywords and ad extensions added on 2026-12-10. This is a closed list: the client
  * refuses any operation that is not declared here.
  */
 type Service = "campaign" | "customer" | "reporting";
-type Spec = { service: Service; path: string; method: "POST" | "PUT"; write: boolean; reference: string };
+type Spec = { service: Service; path: string; method: "POST" | "PUT" | "DELETE"; write: boolean; reference: string };
 
-const cm = (path: string, method: "POST" | "PUT", write: boolean, name: string): Spec =>
+const cm = (path: string, method: Spec["method"], write: boolean, name: string): Spec =>
   ({ service: "campaign", path: `/CampaignManagement/v13/${path}`, method, write, reference: `campaign-management-service/${name}` });
 const customer = (path: string, method: "POST" | "PUT", write: boolean, name: string): Spec =>
   ({ service: "customer", path: `/CustomerManagement/v13/${path}`, method, write, reference: `customer-management-service/${name}` });
@@ -40,6 +41,8 @@ export const BING_OPERATIONS = {
   getassetgroupsbycampaignid: cm("AssetGroups/QueryByCampaignId", "POST", false, "getassetgroupsbycampaignid"),
   getgeolocationsfileurl: cm("GeoLocationsFileUrl/Query", "POST", false, "getgeolocationsfileurl"),
   getvideosbyids: cm("Videos/QueryByIds", "POST", false, "getvideosbyids"),
+  getnegativekeywordsbyentityids: cm("NegativeKeywords/QueryByEntityIds", "POST", false, "getnegativekeywordsbyentityids"),
+  getadextensionsassociations: cm("AdExtensionsAssociations/Query", "POST", false, "getadextensionsassociations"),
 
   addcampaigns: cm("Campaigns", "POST", true, "addcampaigns"),
   updatecampaigns: cm("Campaigns", "PUT", true, "updatecampaigns"),
@@ -61,6 +64,12 @@ export const BING_OPERATIONS = {
   addconversiongoals: cm("ConversionGoals", "POST", true, "addconversiongoals"),
   addvideos: cm("Videos", "POST", true, "addvideos"),
   updatevideos: cm("Videos", "PUT", true, "updatevideos"),
+  deletecampaigns: cm("Campaigns", "DELETE", true, "deletecampaigns"),
+  deleteadgroups: cm("AdGroups", "DELETE", true, "deleteadgroups"),
+  applycustomerlistuserdata: cm("CustomerListUserData/Apply", "POST", true, "applycustomerlistuserdata"),
+  addnegativekeywordstoentities: cm("EntityNegativeKeywords", "POST", true, "addnegativekeywordstoentities"),
+  addadextensions: cm("AdExtensions", "POST", true, "addadextensions"),
+  setadextensionsassociations: cm("AdExtensionsAssociations/Set", "POST", true, "setadextensionsassociations"),
 
   submitgeneratereport: reporting("GenerateReport/Submit", "submitgeneratereport"),
   pollgeneratereport: reporting("GenerateReport/Poll", "pollgeneratereport"),

@@ -1,9 +1,25 @@
 # Source synchronization
 
-Reviewed on 2026-10-23 against getmcpads gateway revision `3e1c2c8`
-(`apps/mcp/src/sources/bing_ads`).
+Reviewed on 2026-12-10 against getmcpads gateway revision `c1b22d03`
+(`apps/mcp/src/sources/bing_ads`). Previous review: 2026-10-23, revision
+`3e1c2c8`.
 
-## Synchronized
+## Synchronized in 1.1.0
+
+- New tools: `bing_search_locations`, `bing_get_negative_keywords`,
+  `bing_add_negative_keywords`, `bing_get_ad_extensions`,
+  `bing_create_ad_extension`, `bing_associate_ad_extension`,
+  `bing_delete_campaign`, `bing_delete_ad_group` and
+  `bing_apply_customer_list_user_data`, with their REST v13 operations.
+- Write settlement: an HTTP 4xx or a refusal of every item is reported as
+  rejected, a partly applied write keeps its answer and is never replayed, and
+  errors on a fully applied write are warnings. Errors carry the field path.
+- `includeInBidding` on conversion goals, criterion sets on targeting writes,
+  the `App` campaign type, upper-case image sub types, extra campaign and asset
+  group fields, audience type names and the added audience and criterion types,
+  and the reused video notice on video import.
+
+## Synchronized in 1.0.0
 
 - The 42 native `bing_` tools of the gateway, with their names, parameters,
   ownership checks, preview behaviour and paused creation: 19 reads and 23 writes.
@@ -32,6 +48,9 @@ Reviewed on 2026-10-23 against getmcpads gateway revision `3e1c2c8`
   exact 64-bit IDs from JSON, and a ZIP reader without a third dependency.
 - Report receipts signed with a per-process key instead of the hosted key.
 - Strict tool input schemas: an undeclared argument is refused over MCP.
+- The location file is fetched with `redirect: "error"` from an Azure blob
+  host only, as declared in `src/hosts.ts`, and expanded through `node:zlib`.
+- Customer list emails are hashed with `node:crypto` instead of Web Crypto.
 
 ## Hosted only
 
@@ -39,7 +58,9 @@ Billing, plans and the production write release flag, workspaces and stored
 account selection, the OAuth browser flow and token storage, request metering,
 creative galleries, MCP Apps UI, the Launcher, alerts, Google Sheets exports,
 client memory, telemetry, partner integrations and the discovery meta-tools are
-outside this synchronization.
+outside this synchronization. The Launcher steps, campaign duplication and
+reviewed contracts that use the new writes in the hosted product are also not
+part of this server.
 
 Validation uses synthetic data. No live advertising request or write is made by
 the test suite. The generated server-card.json is the source of truth for this

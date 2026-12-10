@@ -25,7 +25,9 @@ describe("Microsoft Advertising REST transport", () => {
     await client().request("getcampaignsbyaccountid", { AccountId: "1" }, scope);
     const [url, init] = api()[0]!;
     expect(url).toBe("https://campaign.api.sandbox.bingads.microsoft.com/CampaignManagement/v13/Campaigns/QueryByAccountId");
-    expect(JSON.parse(String(init!.body)).ReturnAdditionalFields).toBe("CpvCpmBiddingScheme");
+    // Without these fields Microsoft leaves CPV/CPM and lifetime-budget campaigns
+    // out of the list and reads some bid strategies back as null.
+    expect(JSON.parse(String(init!.body)).ReturnAdditionalFields.split(", ")).toEqual(expect.arrayContaining(["CpvCpmBiddingScheme", "LifetimeBudgetFields", "MaxConversionValueBiddingScheme", "TargetImpressionShareBiddingScheme"]));
     expect(init).toMatchObject({ method: "POST", redirect: "error", headers: { Authorization: `Bearer ${SECRETS.accessToken}`, DeveloperToken: "BBD37VB98", CustomerAccountId: "1", CustomerId: "2" } });
     expect((init!.headers as Record<string, string>).IdentityProvider).toBeUndefined();
   });
@@ -90,6 +92,29 @@ describe("Microsoft Advertising REST transport", () => {
     expect(error.message).toContain("Wait before retrying");
     expect(error.message).toContain("TrackingId abc-123");
     expect(error.message).not.toContain(SECRETS.accessToken);
+  });
+
+  it("names the code, symbol and field path, never the free-form message, and marks a 4xx as refused", async () => {
+    provider(json({ OperationErrors: [], BatchErrors: [{ Code: 100, ErrorCode: "InvalidValue", FieldPath: "Campaigns[0].BiddingScheme", Message: `echo ${SECRETS.accessToken}` }] }, 400));
+    const error = await client().request("addcampaigns", { AccountId: "1" }, scope).catch(e => e);
+    expect(error.message).toContain("HTTP 400 (100 InvalidValue at Campaigns[0].BiddingScheme)");
+    expect(error.message).not.toContain(SECRETS.accessToken);
+    expect(error.refused).toBe(true);
+    expect(error.details).toEqual([{ code: 100, errorCode: "InvalidValue", fieldPath: "Campaigns[0].BiddingScheme" }]);
+  });
+
+  it("requests the search themes and URL fields of asset groups", async () => {
+    const { bodies } = provider(json({ AssetGroups: [] }));
+    await client().request("getassetgroupsbycampaignid", { CampaignId: "5" }, scope);
+    expect(bodies()[0].ReturnAdditionalFields).toContain("AssetGroupSearchThemes");
+  });
+
+  it("sends deletions with the DELETE method", async () => {
+    const { api } = provider(json({ PartialErrors: [] }));
+    await client().request("deletecampaigns", { AccountId: "1", CampaignIds: ["5"] }, scope);
+    const [url, init] = api()[0]!;
+    expect(new URL(String(url)).pathname).toBe("/CampaignManagement/v13/Campaigns");
+    expect(init!.method).toBe("DELETE");
   });
 
   it("never replays an uncertain write and says its outcome is unknown", async () => {
