@@ -43,6 +43,7 @@ Run locally with your own Microsoft Advertising credentials and a client that su
 - `bing_get_audiences` reads custom, in-market and product audiences under Microsoft's audience type names, and adds impression-based remarketing lists and custom segments. `bing_get_targeting` adds combined lists, customer lists, similar and impression-based remarketing lists, and genre criteria.
 - Campaign type `App` is accepted. Image sub types written `ImageMedia4x1` or `ImageMedia1x2` are sent with the upper-case X that Microsoft accepts.
 - `bing_import_video` says when Microsoft returned an existing video for the same source URL instead of importing a new one.
+- Update the lockfile to `hono` 4.13.24, `@hono/node-server` 2.1.11 and `cross-spawn` 7.1.2, which fix the advisories GHSA-ghv9-86vm-4v8m, GHSA-jpvv-r467-5p4w and GHSA-4m76-xfj5-7975 among others. `npm audit --omit=dev` reports no vulnerability again.
 
 **Earlier releases**
 
